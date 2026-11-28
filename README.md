@@ -13,7 +13,7 @@ Installierbare Web-App (PWA) zum Scannen oder manuellen Erfassen von Barcodes. D
 
 Node.js 20 oder neuer wird empfohlen. Lege ein Datenverzeichnis an und setze einen langen zufälligen Schlüssel als `VORRAT_API_TOKEN` (mindestens 40 Zeichen). Starte `server/server.js` hinter einem HTTPS-Reverse-Proxy; der Prozess bindet standardmäßig an `127.0.0.1:3000`.
 
-Die API bietet `GET /api/pantry` und `PUT /api/pantry`. Beide benötigen `Authorization: Bearer <token>`. `GET /api/health` gibt nur den Status zurück. Vorratsdaten liegen serverseitig in `/var/lib/vorrat/pantry.json` (über `VORRAT_DATA` änderbar).
+Die API bietet `GET /api/pantry` und `PUT /api/pantry` sowie `GET/PUT /api/catalog` für eigene Barcode-Zuordnungen. Alle Daten-Endpunkte benötigen `Authorization: Bearer <token>`. `GET /api/health` gibt nur den Status zurück. Vorratsdaten liegen serverseitig in `/var/lib/vorrat/pantry.json` (über `VORRAT_DATA` änderbar); Barcode-Zuordnungen in einer benachbarten Katalogdatei.
 
 Beispiel für den Start in einer lokalen Testumgebung:
 
