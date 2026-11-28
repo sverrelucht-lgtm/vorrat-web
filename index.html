@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#f5f4ed">
+  <meta name="description" content="Scanne Lebensmittel und behalte den Überblick über deine Speisekammer.">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="cloud.css">
+  <title>Vorrat — Deine Speisekammer im Blick</title>
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="#" aria-label="Vorrat Startseite"><span class="brand-mark">v.</span><span>vorrat<span class="brand-dot">.</span></span></a>
+    <button class="cloud-button" id="cloudBtn" aria-label="Cloud-Synchronisierung einrichten"><span class="cloud-symbol">☁</span><span id="cloudState">Nur dieses Gerät</span></button>
+    <button class="install-button" id="installBtn" hidden>App installieren <span>↓</span></button>
+    <div class="local-badge" aria-live="polite"><span></span><span id="storageState">Nur lokal gespeichert</span></div>
+  </header>
+
+  <main>
+    <section class="hero">
+      <div class="hero-copy">
+        <p class="eyebrow"><span class="eyebrow-line"></span> DEIN KÜCHENÜBERBLICK</p>
+        <h1>Was ist noch<br>im <em>Vorrat?</em></h1>
+        <p class="hero-description">Einmal scannen, den Überblick behalten.<br>Deine Speisekammer – ganz ohne Zettel.</p>
+        <div class="hero-actions">
+          <button class="primary-button" id="scanBtn"><span class="scan-icon">⌗</span> Barcode scannen <span class="button-arrow">↗</span></button>
+          <button class="text-button" id="manualBtn">Code eingeben <span>→</span></button>
+        </div>
+        <div class="privacy-note"><span class="lock-icon">▣</span> Dein Vorrat bleibt privat und auf deinem Gerät.</div>
+      </div>
+      <div class="hero-art" aria-hidden="true">
+        <div class="sun-disc"></div><div class="hero-spark spark-one">✳</div><div class="hero-spark spark-two">✳</div>
+        <div class="jar jar-pasta"><div class="jar-lid"></div><div class="jar-neck"></div><div class="jar-body"><div class="jar-label">PASTA</div><div class="pasta-lines">〰<br>〰<br>〰</div></div></div>
+        <div class="jar jar-beans"><div class="jar-lid"></div><div class="jar-neck"></div><div class="jar-body"><div class="jar-label">BOHNEN</div><div class="bean-dots">●　●<br>　●　●<br>●　●</div></div></div>
+        <div class="jar jar-grain"><div class="jar-lid"></div><div class="jar-neck"></div><div class="jar-body"><div class="jar-label">REIS</div><div class="grain-dots">· · · ·<br> · · · ·<br>· · · ·</div></div></div>
+        <div class="leaf leaf-one">❧</div><div class="leaf leaf-two">❧</div>
+      </div>
+    </section>
+
+    <section class="pantry-section" id="pantry">
+      <div class="section-heading">
+        <div><p class="eyebrow"><span class="eyebrow-line"></span> GUT ZU WISSEN</p><h2>In deiner Speisekammer<span class="heading-period">.</span></h2></div>
+        <div class="pantry-count"><strong id="itemCount">0</strong><span>PRODUKTE</span></div>
+      </div>
+      <div id="pantryContent"></div>
+      <div class="pantry-footer"><span><span class="status-dot"></span> Alles an einem Ort.</span><button id="clearBtn" class="clear-button" hidden>Vorrat leeren</button></div>
+    </section>
+    <footer><span>vorrat<span class="brand-dot">.</span></span><span>Mit Sorgfalt für deine Küche gemacht.</span></footer>
+  </main>
+
+  <dialog id="scanDialog" class="modal">
+    <div class="modal-head"><div><p class="eyebrow"><span class="eyebrow-line"></span> PRODUKT HINZUFÜGEN</p><h2>Barcode scannen</h2></div><button class="close-button" data-close aria-label="Schließen">×</button></div>
+    <div class="scanner-wrap"><video id="video" playsinline muted></video><div class="scanner-overlay"><div class="scan-frame"><i></i></div></div><div class="scanner-placeholder" id="scannerPlaceholder"><span>⌗</span><strong>Kamera wird vorbereitet …</strong><small>Erlaube den Kamerazugriff, wenn du gefragt wirst.</small></div></div>
+    <p id="scanStatus" class="scan-status">Halte den Barcode in den Rahmen.</p>
+    <button id="switchManual" class="text-button modal-link">Stattdessen Code eingeben →</button>
+  </dialog>
+
+  <dialog id="entryDialog" class="modal entry-modal">
+    <div class="modal-head"><div><p class="eyebrow"><span class="eyebrow-line"></span> PRODUKT HINZUFÜGEN</p><h2 id="entryTitle">Was hast du gefunden?</h2></div><button class="close-button" data-close aria-label="Schließen">×</button></div>
+    <form id="entryForm" novalidate>
+      <label for="barcodeInput">Barcode (optional)</label><div class="input-row"><input id="barcodeInput" inputmode="numeric" autocomplete="off" placeholder="z. B. 3017624010701"><button class="lookup-button" type="submit">Suchen <span>↗</span></button></div>
+      <div id="lookupFeedback" class="feedback" aria-live="polite"></div>
+      <div class="product-fields" id="productFields" hidden><div class="product-preview" id="productPreview"></div><label for="nameInput">Produktname</label><input id="nameInput" required placeholder="z. B. Hafermilch"><div class="form-grid"><div><label for="categoryInput">Kategorie</label><select id="categoryInput"><option>Sonstiges</option><option>Obst & Gemüse</option><option>Getreide & Pasta</option><option>Konserven</option><option>Milchprodukte</option><option>Getränke</option><option>Snacks</option><option>Backen</option><option>Gewürze</option></select></div><div><label for="quantityInput">Menge</label><div class="quantity-control"><button type="button" id="minusQty" aria-label="Menge verringern">−</button><input id="quantityInput" type="number" value="1" min="1" max="99"><button type="button" id="plusQty" aria-label="Menge erhöhen">+</button></div></div></div><button type="button" id="saveProduct" class="primary-button save-button">Zur Speisekammer hinzufügen <span>↗</span></button></div>
+      <div class="unknown-tip" id="unknownTip" hidden>Produkt nicht gefunden? Trag einfach den Namen ein – den Barcode behalten wir trotzdem.</div>
+    </form>
+  </dialog>
+  <dialog id="cloudDialog" class="modal entry-modal">
+    <div class="modal-head"><div><p class="eyebrow"><span class="eyebrow-line"></span> VORRAT SYNCHRONISIEREN</p><h2>Deine eigene Cloud</h2></div><button class="close-button" data-close aria-label="Schließen">×</button></div>
+    <p class="cloud-explainer">Verbinde Vorrat mit deinem Server. Die Liste wird verschlüsselt über HTTPS übertragen. Beim ersten Verbinden werden vorhandene Serverdaten geladen; falls der Server noch leer ist, wird deine Liste hochgeladen.</p>
+    <form id="cloudForm"><label for="cloudUrl">Server-Adresse</label><input id="cloudUrl" type="url" autocomplete="url" placeholder="https://dein-server.ts.net" required><label for="cloudToken">Zugriffsschlüssel</label><input id="cloudToken" type="password" autocomplete="off" placeholder="Dein persönlicher Schlüssel" required><div id="cloudFeedback" class="feedback" aria-live="polite"></div><button class="primary-button save-button" type="submit" id="cloudConnect">Verbinden und synchronisieren <span>↗</span></button><p class="cloud-footnote">Der Schlüssel wird nur in diesem Browser gespeichert. Gib ihn nicht an andere weiter.</p></form>
+  </dialog>
+  <div id="toast" class="toast" role="status"></div>
+  <script src="vendor/zxing-browser.min.js"></script>
+  <script src="app.js?v=6"></script>
+</body>
+</html>
