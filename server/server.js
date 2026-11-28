@@ -72,11 +72,12 @@ function cleanItems(input, previous = []) {
     const name = String(item.name || '').trim().slice(0, 120);
     const barcode = String(item.barcode || '').replace(/[^0-9]/g, '').slice(0, 32);
     const category = String(item.category || 'Sonstiges').slice(0, 60);
-    const quantity = Math.max(1, Math.min(99, Number.parseInt(item.qty ?? item.quantity, 10) || 1));
     if (!name) throw new Error('Every item needs a name.');
     const id = typeof item.id === 'string' && item.id.length < 80 ? item.id : crypto.randomUUID();
     const prior = previousById.get(id) || previous.find(saved => barcode && saved.barcode === barcode) || {};
     const minimumQuantity = Math.max(0, Math.min(99, Number.parseInt(item.minimumQuantity ?? prior.minimumQuantity, 10) || 0));
+    const parsedQuantity = Number.parseInt(item.qty ?? item.quantity, 10);
+    const quantity = Math.max(minimumQuantity > 0 ? 0 : 1, Math.min(99, Number.isFinite(parsedQuantity) ? parsedQuantity : 1));
     const autoAddToShoppingList = item.autoAddToShoppingList === undefined ? Boolean(prior.autoAddToShoppingList) : item.autoAddToShoppingList === true;
     const restockFromShoppingList = item.restockFromShoppingList === undefined ? Boolean(prior.restockFromShoppingList) : item.restockFromShoppingList === true;
     const restockQuantity = Math.max(1, Math.min(99, Number.parseInt(item.restockQuantity ?? prior.restockQuantity, 10) || 1));
@@ -185,7 +186,8 @@ const server = http.createServer(async (req, res) => {
         const items = readPantry();
         const item = items.find(entry => String(entry.id) === id);
         if (!item) return send(res, 404, JSON.stringify({ error: 'Product not found.' }));
-        const currentQuantity = Number.parseInt(item.qty ?? item.quantity, 10) || 1;
+        const parsedCurrentQuantity = Number.parseInt(item.qty ?? item.quantity, 10);
+        const currentQuantity = Number.isFinite(parsedCurrentQuantity) ? parsedCurrentQuantity : 1;
         item.qty = Math.min(99, currentQuantity + quantity);
         item.quantity = item.qty;
         item.updatedAt = Date.now() / 1000;
