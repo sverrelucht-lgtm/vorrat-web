@@ -10,6 +10,7 @@ const PORT = Number(process.env.VORRAT_PORT || 3000);
 const TOKEN = process.env.VORRAT_API_TOKEN || '';
 const SITE = path.resolve(process.env.VORRAT_SITE || '/opt/vorrat/site');
 const DATA_FILE = path.resolve(process.env.VORRAT_DATA || '/var/lib/vorrat/pantry.json');
+const CATALOG_FILE = path.resolve(process.env.VORRAT_CATALOG_DATA || `${DATA_FILE}.catalog.json`);
 const MAX_BODY = 1024 * 1024;
 
 if (TOKEN.length < 40) {
@@ -40,15 +41,32 @@ function send(res, status, body, type = 'application/json; charset=utf-8') {
 function readPantry() {
   try {
     const parsed = JSON.parse(fs.readFileSync(DATA_FILE, 'utf8'));
-    return Array.isArray(parsed) ? parsed : [];
+    return Array.isArray(parsed) ? parsed : (Array.isArray(parsed.items) ? parsed.items : []);
   } catch (error) {
     if (error.code === 'ENOENT') return [];
     throw error;
   }
 }
 
-function cleanItems(input) {
+function readCatalog() {
+  try {
+    const parsed = JSON.parse(fs.readFileSync(CATALOG_FILE, 'utf8'));
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+  } catch (error) {
+    if (error.code === 'ENOENT') return {};
+    throw error;
+  }
+}
+
+function writeJSONAtomic(file, value) {
+  const temp = `${file}.${process.pid}.${crypto.randomUUID()}.tmp`;
+  fs.writeFileSync(temp, JSON.stringify(value, null, 2), { mode: 0o600 });
+  fs.renameSync(temp, file);
+}
+
+function cleanItems(input, previous = []) {
   if (!Array.isArray(input) || input.length > 300) throw new Error('Expected a list with at most 300 items.');
+  const previousById = new Map(previous.map(item => [String(item.id), item]));
   return input.map(item => {
     if (!item || typeof item !== 'object') throw new Error('Invalid item.');
     const name = String(item.name || '').trim().slice(0, 120);
@@ -57,8 +75,32 @@ function cleanItems(input) {
     const quantity = Math.max(1, Math.min(99, Number.parseInt(item.qty ?? item.quantity, 10) || 1));
     if (!name) throw new Error('Every item needs a name.');
     const id = typeof item.id === 'string' && item.id.length < 80 ? item.id : crypto.randomUUID();
-    return { id, name, barcode, category, qty: quantity, quantity, addedAt: Number(item.addedAt) || Date.now() };
+    const prior = previousById.get(id) || previous.find(saved => barcode && saved.barcode === barcode) || {};
+    const minimumQuantity = Math.max(0, Math.min(99, Number.parseInt(item.minimumQuantity ?? prior.minimumQuantity, 10) || 0));
+    const autoAddToShoppingList = item.autoAddToShoppingList === undefined ? Boolean(prior.autoAddToShoppingList) : item.autoAddToShoppingList === true;
+    let expiresAt = item.expiresAt === undefined ? prior.expiresAt : (item.expiresAt === null ? null : Number(item.expiresAt));
+    if (Number.isFinite(expiresAt) && expiresAt > 1e12) expiresAt /= 1000;
+    if (!Number.isFinite(expiresAt)) expiresAt = null;
+    return { id, name, barcode, category, qty: quantity, quantity, minimumQuantity, autoAddToShoppingList, expiresAt, addedAt: Number(item.addedAt) || prior.addedAt || Date.now() };
   });
+}
+
+function cleanCatalog(input) {
+  const products = input && typeof input === 'object' && !Array.isArray(input) ? input.products : null;
+  if (!products || typeof products !== 'object' || Array.isArray(products) || Object.keys(products).length > 5000) throw new Error('Invalid product catalog.');
+  const result = {};
+  for (const [code, value] of Object.entries(products)) {
+    if (!/^\d{8,14}$/.test(code) || !value || typeof value !== 'object') continue;
+    const name = String(value.name || '').trim().slice(0, 120);
+    if (!name) continue;
+    result[code] = { name, category: String(value.category || 'Sonstiges').slice(0, 60) };
+  }
+  return result;
+}
+
+function saveJSON(file, value) {
+  try { fs.mkdirSync(path.dirname(file), { recursive: true }); writeJSONAtomic(file, value); return true; }
+  catch { return false; }
 }
 
 function serveFile(req, res, pathname) {
@@ -82,6 +124,35 @@ const server = http.createServer(async (req, res) => {
   catch { return send(res, 400, JSON.stringify({ error: 'Bad URL.' })); }
 
   if (pathname === '/api/health' && req.method === 'GET') return send(res, 200, JSON.stringify({ ok: true }));
+  if (pathname === '/api/catalog') {
+    if (!authorized(req)) return send(res, 401, JSON.stringify({ error: 'Unauthorized.' }));
+    if (req.method === 'GET') {
+      try { return send(res, 200, JSON.stringify({ products: readCatalog() })); }
+      catch { return send(res, 500, JSON.stringify({ error: 'Could not read catalog.' })); }
+    }
+    if (req.method === 'PUT') {
+      const chunks = [];
+      let bytes = 0;
+      let tooLarge = false;
+      req.on('data', chunk => {
+        if (tooLarge) return;
+        bytes += chunk.length;
+        if (bytes > MAX_BODY) { tooLarge = true; send(res, 413, JSON.stringify({ error: 'Payload too large.' })); req.resume(); return; }
+        chunks.push(chunk);
+      });
+      req.on('end', () => {
+        if (tooLarge) return;
+        try {
+          const catalog = cleanCatalog(JSON.parse(Buffer.concat(chunks).toString('utf8')));
+          if (!saveJSON(CATALOG_FILE, catalog)) return send(res, 500, JSON.stringify({ error: 'Could not save catalog.' }));
+          return send(res, 200, JSON.stringify({ ok: true, count: Object.keys(catalog).length }));
+        } catch (error) { return send(res, 400, JSON.stringify({ error: error.message || 'Invalid data.' })); }
+      });
+      return;
+    }
+    res.setHeader('Allow', 'GET, PUT');
+    return send(res, 405, JSON.stringify({ error: 'Method not allowed.' }));
+  }
   if (pathname === '/api/pantry') {
     if (!authorized(req)) return send(res, 401, JSON.stringify({ error: 'Unauthorized.' }));
     if (req.method === 'GET') {
@@ -106,10 +177,8 @@ const server = http.createServer(async (req, res) => {
       req.on('end', () => {
         try {
           if (tooLarge) return;
-          const items = cleanItems(JSON.parse(Buffer.concat(chunks).toString('utf8')));
-          const temp = `${DATA_FILE}.${process.pid}.${crypto.randomUUID()}.tmp`;
-          fs.writeFileSync(temp, JSON.stringify(items, null, 2), { mode: 0o600 });
-          fs.renameSync(temp, DATA_FILE);
+          const items = cleanItems(JSON.parse(Buffer.concat(chunks).toString('utf8')), readPantry());
+          if (!saveJSON(DATA_FILE, items)) return send(res, 500, JSON.stringify({ error: 'Could not save pantry.' }));
           return send(res, 200, JSON.stringify({ ok: true, count: items.length }));
         } catch (error) {
           return send(res, 400, JSON.stringify({ error: error.message || 'Invalid data.' }));
