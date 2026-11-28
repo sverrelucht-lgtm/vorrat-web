@@ -78,10 +78,21 @@ function cleanItems(input, previous = []) {
     const prior = previousById.get(id) || previous.find(saved => barcode && saved.barcode === barcode) || {};
     const minimumQuantity = Math.max(0, Math.min(99, Number.parseInt(item.minimumQuantity ?? prior.minimumQuantity, 10) || 0));
     const autoAddToShoppingList = item.autoAddToShoppingList === undefined ? Boolean(prior.autoAddToShoppingList) : item.autoAddToShoppingList === true;
+    const restockFromShoppingList = item.restockFromShoppingList === undefined ? Boolean(prior.restockFromShoppingList) : item.restockFromShoppingList === true;
+    const restockQuantity = Math.max(1, Math.min(99, Number.parseInt(item.restockQuantity ?? prior.restockQuantity, 10) || 1));
     let expiresAt = item.expiresAt === undefined ? prior.expiresAt : (item.expiresAt === null ? null : Number(item.expiresAt));
     if (Number.isFinite(expiresAt) && expiresAt > 1e12) expiresAt /= 1000;
     if (!Number.isFinite(expiresAt)) expiresAt = null;
-    return { id, name, barcode, category, qty: quantity, quantity, minimumQuantity, autoAddToShoppingList, expiresAt, addedAt: Number(item.addedAt) || prior.addedAt || Date.now() };
+    const packageAmount = Math.max(0, Math.min(100000, Number(item.packageAmount ?? prior.packageAmount) || 0));
+    const units = new Set(['g', 'kg', 'ml', 'l', 'Stück']);
+    const packageUnitCandidate = String(item.packageUnit ?? prior.packageUnit ?? 'g');
+    const packageUnit = units.has(packageUnitCandidate) ? packageUnitCandidate : 'g';
+    const location = String(item.location ?? prior.location ?? 'Speisekammer').trim().slice(0, 60) || 'Speisekammer';
+    const changedByOlderClient = prior.id && (prior.name !== name || prior.category !== category || Number(prior.qty ?? prior.quantity) !== quantity);
+    let updatedAt = Number(item.updatedAt);
+    if (!updatedAt) updatedAt = changedByOlderClient ? Date.now() / 1000 : (Number(prior.updatedAt) || Date.now() / 1000);
+    if (updatedAt > 1e12) updatedAt /= 1000;
+    return { id, name, barcode, category, qty: quantity, quantity, minimumQuantity, autoAddToShoppingList, restockFromShoppingList, restockQuantity, expiresAt, packageAmount, packageUnit, location, updatedAt, addedAt: Number(item.addedAt) || prior.addedAt || Date.now() };
   });
 }
 
@@ -152,6 +163,37 @@ const server = http.createServer(async (req, res) => {
     }
     res.setHeader('Allow', 'GET, PUT');
     return send(res, 405, JSON.stringify({ error: 'Method not allowed.' }));
+  }
+  if (pathname === '/api/pantry/receive') {
+    if (!authorized(req)) return send(res, 401, JSON.stringify({ error: 'Unauthorized.' }));
+    if (req.method !== 'POST') { res.setHeader('Allow', 'POST'); return send(res, 405, JSON.stringify({ error: 'Method not allowed.' })); }
+    const chunks = [];
+    let bytes = 0;
+    let tooLarge = false;
+    req.on('data', chunk => {
+      if (tooLarge) return;
+      bytes += chunk.length;
+      if (bytes > MAX_BODY) { tooLarge = true; send(res, 413, JSON.stringify({ error: 'Payload too large.' })); req.resume(); return; }
+      chunks.push(chunk);
+    });
+    req.on('end', () => {
+      if (tooLarge) return;
+      try {
+        const payload = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+        const id = String(payload.id || '');
+        const quantity = Math.max(1, Math.min(99, Number.parseInt(payload.quantity, 10) || 1));
+        const items = readPantry();
+        const item = items.find(entry => String(entry.id) === id);
+        if (!item) return send(res, 404, JSON.stringify({ error: 'Product not found.' }));
+        const currentQuantity = Number.parseInt(item.qty ?? item.quantity, 10) || 1;
+        item.qty = Math.min(99, currentQuantity + quantity);
+        item.quantity = item.qty;
+        item.updatedAt = Date.now() / 1000;
+        if (!saveJSON(DATA_FILE, items)) return send(res, 500, JSON.stringify({ error: 'Could not save pantry.' }));
+        return send(res, 200, JSON.stringify({ ok: true, item }));
+      } catch (error) { return send(res, 400, JSON.stringify({ error: error.message || 'Invalid data.' })); }
+    });
+    return;
   }
   if (pathname === '/api/pantry') {
     if (!authorized(req)) return send(res, 401, JSON.stringify({ error: 'Unauthorized.' }));
